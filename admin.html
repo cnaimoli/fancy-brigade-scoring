@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Admin · Fancy Brigade Finale</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg:#f4f6f7; --card:#fff; --ink:#1b2228; --muted:#5b6770; --line:#d5dde1; --ok:#1f8a4c; --warn:#a15c00; --bad:#b3261e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-right)) 60px max(16px, env(safe-area-inset-left)); display:grid; gap:18px; }
+  h1 { font-size: 26px; margin: 0; }
+  .muted { color: var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; border:1.5px solid currentColor; font-weight:600; font-size:13px; }
+  .ok { color:var(--ok); } .warn { color:var(--warn); } .bad { color:var(--bad); }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric: tabular-nums; }
+  th, td { padding:8px; border-bottom:1px solid var(--line); text-align:center; white-space:nowrap; }
+  th.l, td.l { text-align:left; }
+  thead th { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  td.y { color:var(--ok); font-weight:700; } td.n { color:#b8c2c7; }
+  button { font:600 15px system-ui, sans-serif; padding:11px 16px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button.danger { color:var(--bad); border-color:var(--bad); }
+  button.armed { background:var(--bad); color:#fff; }
+  button:disabled { opacity:.5; }
+  a { color:#066e8a; font-weight:600; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="muted" id="ev"></div>
+    <h1>Admin: scoring progress</h1>
+    <p class="muted" style="margin:4px 0 0">Shows who has scored which club and who has finished. Scores themselves stay in the Sheet. Final results go out when all 6 judges are finished.</p>
+  </div>
+  <div class="card row" id="summary">Loading…</div>
+  <div class="card scroll" id="grid"></div>
+  <div class="card" style="display:grid;gap:12px">
+    <div class="row">
+      <button id="b-refresh">Refresh</button>
+      <button id="b-results">Write results to Sheet now</button>
+      <span class="muted">For testing: fills the Results tab without sending email.</span>
+    </div>
+    <div class="row">
+      <button id="b-export">Email results now</button>
+      <span class="muted">Builds the results from the scores so far and emails both PDFs.</span>
+    </div>
+    <div class="row">
+      <button class="danger" id="b-reset">Reset all scores</button>
+      <span class="muted">Moves every submission to the Archive tab so judges can start over at club #1.</span>
+    </div>
+    <div id="msg" class="muted"></div>
+  </div>
+</div>
+<script src="config.js"></script>
+<script>
+(function () {
+  var KEY = new URLSearchParams(location.search).get('key') || '', armed = false, armTimer;
+  function call(fn) {
+    return fetch(window.FB_API, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn: fn, arg: KEY }),
+      redirect: 'follow',
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (res) { if (!res || !res.ok) throw new Error((res && res.error) || 'Server error'); return res.data; });
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
+  function render(s) {
+    document.getElementById('ev').textContent = s.event || '';
+    var email = s.emailEnabled ? '<span class="pill ok">Email ON → ' + esc(s.chairEmail) + '</span>' : '<span class="pill warn">Email OFF</span>';
+    var fin = s.finalDone ? '<span class="pill ok">Final results done</span>' : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
+    var finished = '<span class="pill ' + (s.finishedCount === s.judges.length ? 'ok' : '') + '">' + s.finishedCount + ' of ' + s.judges.length + ' judges finished</span>';
+    document.getElementById('summary').innerHTML = fin + finished + email;
+    var head = '<tr><th class="l">#</th><th class="l">Club</th>' + s.judges.map(function (j) { return '<th>' + esc(j.title) + '</th>'; }).join('') + '</tr>';
+    var rows = s.clubs.map(function (c) {
+      return '<tr><td class="l">' + c.order + '</td><td class="l">' + esc(c.name) + '</td>' +
+        c.judges.map(function (d) { return d ? '<td class="y">✓</td>' : '<td class="n">·</td>'; }).join('') + '</tr>';
+    }).join('');
+    var label = { scoring: 'Scoring', done: 'Finished' };
+    var foot = '<tr><th class="l"></th><th class="l">Done</th>' + s.judges.map(function (j) { return '<th>' + j.count + '/10</th>'; }).join('') + '</tr>' +
+      '<tr><th class="l"></th><th class="l">Status</th>' + s.judges.map(function (j) { return '<th class="' + (j.phase === 'done' ? 'ok' : '') + '" style="white-space:normal">' + label[j.phase] + '</th>'; }).join('') + '</tr>';
+    document.getElementById('grid').innerHTML = '<table><thead>' + head + '</thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table>';
+  }
+  function msg(t) { document.getElementById('msg').textContent = t; }
+  var allowed = true;
+  function load() {
+    if (!allowed) return;
+    call('adminStatus').then(render).catch(function (err) {
+      if (/Not allowed/.test(String(err && err.message))) {
+        allowed = false;
+        document.querySelector('.wrap').innerHTML = '<h1>Not found</h1><p class="muted">This page does not exist.</p>';
+        return;
+      }
+      msg('Could not load status. Check the Wi-Fi.');
+    });
+  }
+  document.getElementById('b-refresh').onclick = load;
+  document.getElementById('b-results').onclick = function () {
+    msg('Writing results…');
+    call('adminWriteResults').then(function (s) { render(s); msg('Results tab updated. Open the Sheet to see it.'); }).catch(function () { msg('Could not write results.'); });
+  };
+  var exp = document.getElementById('b-export');
+  exp.onclick = function () {
+    exp.disabled = true; exp.textContent = 'Sending…';
+    msg('Building the results and sending the email. This can take up to a minute…');
+    call('adminEmailResults').then(function (s) {
+      exp.disabled = false; exp.textContent = 'Email results now';
+      render(s);
+      msg('Results emailed to ' + s.exportedTo + (s.exportedPdfs < 2 ? ' (the results-sheet PDF could not be made; the other PDF is attached).' : ' with both PDFs.'));
+    }).catch(function () {
+      exp.disabled = false; exp.textContent = 'Email results now';
+      msg('The email did not send. Try again in a minute.');
+    });
+  };
+  var reset = document.getElementById('b-reset');
+  reset.onclick = function () {
+    if (!armed) {
+      armed = true; reset.classList.add('armed'); reset.textContent = 'Tap again to reset everything';
+      armTimer = setTimeout(function () { armed = false; reset.classList.remove('armed'); reset.textContent = 'Reset all scores'; }, 5000);
+      return;
+    }
+    clearTimeout(armTimer); armed = false; reset.classList.remove('armed'); reset.textContent = 'Reset all scores'; reset.disabled = true;
+    msg('Resetting…');
+    call('adminReset').then(function (s) { reset.disabled = false; render(s); msg('All scores moved to the Archive tab. Judges can start again.'); })
+      .catch(function () { reset.disabled = false; msg('Reset failed.'); });
+  };
+  load();
+  setInterval(load, 20000);
+})();
+</script>
+</body>
+</html>
