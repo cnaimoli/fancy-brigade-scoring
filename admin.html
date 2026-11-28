@@ -34,7 +34,7 @@
   <div>
     <div class="muted" id="ev"></div>
     <h1>Admin: scoring progress</h1>
-    <p class="muted" style="margin:4px 0 0">Shows who has scored which club and who has finished. Scores themselves stay in the Sheet. Final results go out when all 6 judges are finished.</p>
+    <p class="muted" style="margin:4px 0 0">Shows who has scored which club (✓), whose recording is saved (🎤) and who has finished. Scores themselves stay in the Sheet. Final results go out when all 6 judges are finished.</p>
   </div>
   <div class="card row" id="summary">Loading…</div>
   <div class="card scroll" id="grid"></div>
@@ -74,11 +74,15 @@
     var email = s.emailEnabled ? '<span class="pill ok">Email ON → ' + esc(s.chairEmail) + '</span>' : '<span class="pill warn">Email OFF</span>';
     var fin = s.finalDone ? '<span class="pill ok">Final results done</span>' : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
     var finished = '<span class="pill ' + (s.finishedCount === s.judges.length ? 'ok' : '') + '">' + s.finishedCount + ' of ' + s.judges.length + ' judges finished</span>';
-    document.getElementById('summary').innerHTML = fin + finished + email;
+    var recs = '<span class="pill">🎤 ' + (s.recordings || 0) + ' recording' + (s.recordings === 1 ? '' : 's') + '</span>';
+    document.getElementById('summary').innerHTML = fin + finished + recs + email;
     var head = '<tr><th class="l">#</th><th class="l">Club</th>' + s.judges.map(function (j) { return '<th>' + esc(j.title) + '</th>'; }).join('') + '</tr>';
     var rows = s.clubs.map(function (c) {
       return '<tr><td class="l">' + c.order + '</td><td class="l">' + esc(c.name) + '</td>' +
-        c.judges.map(function (d) { return d ? '<td class="y">✓</td>' : '<td class="n">·</td>'; }).join('') + '</tr>';
+        c.judges.map(function (d, i) {
+          var mic = c.rec && c.rec[i] ? ' <span title="Recording saved">🎤</span>' : '';
+          return d ? '<td class="y">✓' + mic + '</td>' : '<td class="n">·' + mic + '</td>';
+        }).join('') + '</tr>';
     }).join('');
     var label = { scoring: 'Scoring', done: 'Finished' };
     var foot = '<tr><th class="l"></th><th class="l">Done</th>' + s.judges.map(function (j) { return '<th>' + j.count + '/10</th>'; }).join('') + '</tr>' +
