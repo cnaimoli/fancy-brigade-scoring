@@ -261,6 +261,8 @@
 </section>
 
 <script src="vendor/pdf.min.js"></script>
+<!-- MP3 encoder: lamejs (LAME, LGPL, lame.sourceforge.net), see vendor/LAMEJS-LICENSE.txt -->
+<script src="vendor/lame.min.js" defer></script>
 <script src="config.js"></script>
 <script>
 (function () {
@@ -508,14 +510,45 @@
       fr.readAsDataURL(blob);
     });
   }
+  /* Convert a recording to MP3 (mono, 22 kHz, 40 kbps: about 1.3 MB for 4½ minutes) so it plays in Google Drive and on any phone. */
+  function toMp3(item) {
+    if (/mpeg|mp3/.test(item.mime)) return Promise.resolve(item.blob);
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!window.lamejs || !AC || !window.OfflineAudioContext) return Promise.reject(new Error('no encoder'));
+    var RATE = 22050;
+    return item.blob.arrayBuffer().then(function (buf) {
+      var ctx = new AC();
+      return new Promise(function (ok, bad) { ctx.decodeAudioData(buf, ok, bad); })
+        .then(function (ab) { ctx.close().catch(function () {}); return ab; }, function (e) { ctx.close().catch(function () {}); throw e; });
+    }).then(function (ab) {
+      var off = new OfflineAudioContext(1, Math.max(1, Math.ceil(ab.duration * RATE)), RATE);
+      var src = off.createBufferSource(); src.buffer = ab; src.connect(off.destination); src.start();
+      return off.startRendering();
+    }).then(function (pcm) {
+      var f = pcm.getChannelData(0), enc = new lamejs.Mp3Encoder(1, RATE, 40), out = [], i = 0, N = 1152;
+      return new Promise(function (ok) {
+        (function step() {   // encode in slices so the screen stays responsive
+          for (var k = 0; k < 200 && i < f.length; k++, i += N) {
+            var n = Math.min(N, f.length - i), s16 = new Int16Array(n);
+            for (var j = 0; j < n; j++) { var v = Math.max(-1, Math.min(1, f[i + j])); s16[j] = v < 0 ? v * 0x8000 : v * 0x7fff; }
+            var b = enc.encodeBuffer(s16); if (b.length) out.push(new Uint8Array(b));
+          }
+          if (i < f.length) { setTimeout(step, 0); return; }
+          var e = enc.flush(); if (e.length) out.push(new Uint8Array(e));
+          ok(new Blob(out, { type: 'audio/mpeg' }));
+        })();
+      });
+    });
+  }
   var uploading = false;
   function recUpload() {
     recStatus();
     if (uploading || !recQueue.length) return;
     uploading = true;
-    var item = recQueue[0];
-    blobToBase64(item.blob).then(function (b64) {
-      return call('uploadRecording', { judgeId: item.judgeId, clubId: item.clubId, recordingId: item.id, mime: item.mime, seconds: item.seconds, data: b64 });
+    var item = recQueue[0], mime = item.mime;
+    toMp3(item).then(function (mp3) { mime = 'audio/mpeg'; return mp3; }, function () { return item.blob; })   // MP3 plays everywhere; keep the original if converting fails
+    .then(blobToBase64).then(function (b64) {
+      return call('uploadRecording', { judgeId: item.judgeId, clubId: item.clubId, recordingId: item.id, mime: mime, seconds: item.seconds, data: b64 });
     }).then(function () {
       recQueue.shift();
       idbDo('readwrite', function (st) { return st.delete(item.id); });
