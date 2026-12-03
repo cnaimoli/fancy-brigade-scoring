@@ -4,4 +4,4 @@ window.FB_API = 'https://script.google.com/macros/s/AKfycbyu-8w8ECIVfCuL-9p4Ii1M
 
 // Voice recording: 'button' = judge taps Record (for testing), 'auto' = starts when the judge taps
 // Start scoring (for the show), 'off' = no recording. Recording always stops on Confirm.
-window.FB_RECORD = 'button';
+window.FB_RECORD = 'auto';
