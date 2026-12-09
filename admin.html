@@ -27,6 +27,10 @@
   button.armed { background:var(--bad); color:#fff; }
   button:disabled { opacity:.5; }
   a { color:#066e8a; font-weight:600; }
+  label.f { font-weight:700; display:block; margin-bottom:6px; }
+  input[type=email] { font:16px system-ui, sans-serif; padding:11px 12px; border:1px solid var(--line); border-radius:9px; flex:1 1 280px; min-width:0; }
+  input[type=email]:focus { outline:2px solid #066e8a; outline-offset:1px; }
+  button.primary { background:#1b2228; color:#fff; border-color:#1b2228; }
 </style>
 </head>
 <body>
@@ -34,15 +38,27 @@
   <div>
     <div class="muted" id="ev"></div>
     <h1>Admin: scoring progress</h1>
-    <p class="muted" style="margin:4px 0 0">Shows who has scored which club (✓), whose recording is saved (🎤) and who has finished. Scores themselves stay in the Sheet. Final results go out when all 6 judges are finished.</p>
+    <p class="muted" style="margin:4px 0 0">Shows who has scored which club (✓), whose recording is saved (🎤) and who has finished. Scores themselves stay in the Sheet. After the show, tap <b>Calculate results</b>: the provisional results go to the auditor and the judges committee can enter line infractions and finalize.</p>
   </div>
   <div class="card row" id="summary">Loading…</div>
   <div class="card scroll" id="grid"></div>
+  <div class="card" style="display:grid;gap:8px">
+    <label class="f" for="audit">Scoring auditor email</label>
+    <div class="row">
+      <input type="email" id="audit" autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="name@example.com" multiple>
+      <button class="primary" id="b-audit">Save</button>
+      <button id="b-audit-test">Send test email</button>
+    </div>
+    <div class="muted" id="audit-note">Gets a copy of every judge's submission and the final results. Several addresses: separate with commas.</div>
+    <div id="audit-msg" class="muted" role="status"></div>
+  </div>
   <div class="card" style="display:grid;gap:12px">
     <div class="row">
+      <button class="primary" id="b-calc">Calculate results</button>
+      <span class="muted">After the show: tallies every score, writes the Results tab as <b>provisional</b>, emails it to the auditor and opens the committee page.</span>
+    </div>
+    <div class="row">
       <button id="b-refresh">Refresh</button>
-      <button id="b-results">Write results to Sheet now</button>
-      <span class="muted">For testing: fills the Results tab without sending email.</span>
     </div>
     <div class="row">
       <button id="b-export">Email results now</button>
@@ -59,11 +75,11 @@
 <script>
 (function () {
   var KEY = new URLSearchParams(location.search).get('key') || '', armed = false, armTimer;
-  function call(fn) {
+  function call(fn, arg) {
     return fetch(window.FB_API, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ fn: fn, arg: KEY }),
+      body: JSON.stringify({ fn: fn, arg: arg === undefined ? KEY : arg }),
       redirect: 'follow',
     }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (res) { if (!res || !res.ok) throw new Error((res && res.error) || 'Server error'); return res.data; });
@@ -72,10 +88,15 @@
   function render(s) {
     document.getElementById('ev').textContent = s.event || '';
     var email = s.emailEnabled ? '<span class="pill ok">Email ON → ' + esc(s.chairEmail) + '</span>' : '<span class="pill warn">Email OFF</span>';
-    var fin = s.finalDone ? '<span class="pill ok">Final results done</span>' : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
+    var fin = s.stage === 'official' ? '<span class="pill ok">Official results finalized ' + esc(s.officialAt) + '</span>'
+      : s.stage === 'provisional' ? '<span class="pill warn">Provisional results calculated ' + esc(s.calculatedAt) + '</span>'
+      : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
+    last = s;
     var finished = '<span class="pill ' + (s.finishedCount === s.judges.length ? 'ok' : '') + '">' + s.finishedCount + ' of ' + s.judges.length + ' judges finished</span>';
     var recs = '<span class="pill">🎤 ' + (s.recordings || 0) + ' recording' + (s.recordings === 1 ? '' : 's') + '</span>';
     document.getElementById('summary').innerHTML = fin + finished + recs + email;
+    var box = document.getElementById('audit');
+    if (!auditDirty && document.activeElement !== box) box.value = s.chairEmail || '';   // don't overwrite while someone is typing
     var head = '<tr><th class="l">#</th><th class="l">Club</th>' + s.judges.map(function (j) { return '<th>' + esc(j.title) + '</th>'; }).join('') + '</tr>';
     var rows = s.clubs.map(function (c) {
       return '<tr><td class="l">' + c.order + '</td><td class="l">' + esc(c.name) + '</td>' +
@@ -103,9 +124,53 @@
     });
   }
   document.getElementById('b-refresh').onclick = load;
-  document.getElementById('b-results').onclick = function () {
-    msg('Writing results…');
-    call('adminWriteResults').then(function (s) { render(s); msg('Results tab updated. Open the Sheet to see it.'); }).catch(function () { msg('Could not write results.'); });
+  var auditDirty = false, auditBox = document.getElementById('audit');
+  function auditMsg(t, cls) { var m = document.getElementById('audit-msg'); m.textContent = t; m.className = cls || 'muted'; }
+  auditBox.addEventListener('input', function () { auditDirty = true; auditMsg(''); });
+  auditBox.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); saveAudit(); } });
+  var bSave = document.getElementById('b-audit'), bTest = document.getElementById('b-audit-test');
+  function saveAudit() {
+    var v = auditBox.value.trim();
+    var parts = v.split(/[,;\s]+/).filter(Boolean);
+    if (parts.some(function (a) { return !/^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(a); })) { auditMsg('That doesn\u2019t look like an email address. Check it and try again.', 'bad'); auditBox.focus(); return Promise.reject(); }
+    bSave.disabled = true; auditMsg('Saving\u2026');
+    return call('adminSetAuditEmail', { key: KEY, email: v }).then(function (s) {
+      bSave.disabled = false; auditDirty = false; auditBox.value = s.chairEmail || ''; render(s);
+      auditMsg(v ? '\u2713 Saved. Scoring emails will go to ' + s.chairEmail + '.' : '\u2713 Cleared. Back to the default: ' + s.chairEmail + '.', 'ok');
+    }, function (err) {
+      bSave.disabled = false;
+      auditMsg(/Bad email/.test(String(err && err.message)) ? 'That doesn\u2019t look like an email address. Check it and try again.' : 'Could not save. Check the Wi-Fi and try again.', 'bad');
+      throw err;
+    });
+  }
+  bSave.onclick = function () { saveAudit().catch(function () {}); };
+  bTest.onclick = function () {
+    var go = auditDirty ? saveAudit() : Promise.resolve();
+    go.then(function () {
+      bTest.disabled = true; bTest.textContent = 'Sending\u2026';
+      return call('adminTestAuditEmail', { key: KEY }).then(function (s) {
+        bTest.disabled = false; bTest.textContent = 'Send test email';
+        auditMsg('\u2713 Test email sent to ' + s.testSentTo + '. It can take a minute to arrive; check spam too.', 'ok');
+      }, function () { bTest.disabled = false; bTest.textContent = 'Send test email'; auditMsg('The test email did not send. Try again in a minute.', 'bad'); });
+    }).catch(function () {});
+  };
+  var last = null, calc = document.getElementById('b-calc'), calcArmed = false, calcTimer;
+  function calcReset() { calcArmed = false; clearTimeout(calcTimer); calc.classList.remove('armed'); calc.textContent = 'Calculate results'; }
+  calc.onclick = function () {
+    var s = last || {};
+    var warn = !s.allFinished ? 'Only ' + (s.total || 0) + ' of ' + (s.needed || 60) + ' scored. Tap again to calculate anyway'
+      : s.stage === 'official' ? 'Already finalized. Tap again to recalculate' : '';
+    if (warn && !calcArmed) {
+      calcArmed = true; calc.classList.add('armed'); calc.textContent = warn;
+      calcTimer = setTimeout(calcReset, 6000);
+      return;
+    }
+    var force = calcArmed; calcReset(); calc.disabled = true; calc.textContent = 'Calculating…';
+    msg('Tallying the scores and writing the Results tab. This can take up to a minute…');
+    call('adminCalculate', { key: KEY, force: force }).then(function (s) {
+      calc.disabled = false; calc.textContent = 'Calculate results'; render(s);
+      msg('✓ Provisional results calculated. ' + (s.calculatedEmailedTo ? 'Emailed to ' + s.calculatedEmailedTo + ' for the audit. ' : (s.emailEnabled ? 'The email to the auditor did not send. ' : 'Email is off, so nothing was emailed. ')) + 'The committee page is open for line infractions.');
+    }, function () { calc.disabled = false; calc.textContent = 'Calculate results'; msg('Could not calculate the results. Try again in a minute.'); });
   };
   var exp = document.getElementById('b-export');
   exp.onclick = function () {

@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Judges Committee · Fancy Brigade Finale</title>
+<meta name="robots" content="noindex">
+<style>
+  :root { --bg:#f4f6f7; --card:#fff; --ink:#1b2228; --muted:#5b6770; --line:#d5dde1; --ok:#1f8a4c; --warn:#a15c00; --bad:#b3261e; --gold:#e3a93b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.45 -apple-system, system-ui, "Segoe UI", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 24px max(16px, env(safe-area-inset-right)) 60px max(16px, env(safe-area-inset-left)); display:grid; gap:16px; }
+  h1 { font-size: 26px; margin: 0; }
+  h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; }
+  .stage { border-radius:12px; padding:14px 16px; font-weight:700; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .stage.prov { background:#fff4d6; color:#7a4d00; border:1.5px solid #e9c46a; }
+  .stage.off { background:#e5f4ea; color:#14592f; border:1.5px solid #8fcca5; }
+  .stage small { font-weight:500; }
+  button { font:600 15px system-ui, sans-serif; padding:11px 16px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.primary { background:var(--ink); color:#fff; border-color:var(--ink); }
+  button.armed { background:var(--bad); color:#fff; border-color:var(--bad); }
+  button.link { border:none; background:none; padding:6px 8px; color:var(--bad); font-weight:600; font-size:14px; }
+  button.add { border-style:dashed; color:#066e8a; border-color:#9cc8d6; }
+  .clubs { display:grid; gap:10px; }
+  .club { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; display:grid; gap:8px; }
+  .club.has { border-color:#e9a3a0; box-shadow: inset 4px 0 0 var(--bad); }
+  .top { display:flex; align-items:center; gap:12px; }
+  .place { flex:0 0 auto; min-width:48px; height:48px; border-radius:10px; display:grid; place-items:center; font-weight:800; font-size:18px; background:#eef2f4; padding:0 6px; }
+  .place.p1 { background:#f6d47a; } .place.p2 { background:#dfe3e8; } .place.p3 { background:#efcfae; }
+  .chip { width:10px; height:36px; border-radius:4px; flex:0 0 auto; }
+  .name { flex:1; min-width:0; }
+  .name b { font-size:18px; display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .name span { font-size:13px; color:var(--muted); }
+  .tot { text-align:right; font-variant-numeric: tabular-nums; }
+  .tot b { font-size:22px; display:block; }
+  .tot span { font-size:12px; color:var(--muted); }
+  .tot .ded { color:var(--bad); font-weight:700; }
+  .inf { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:8px; background:#fdecea; color:#6d1a14; font-size:14px; }
+  .inf .pts { font-weight:800; white-space:nowrap; }
+  .inf .why { flex:1; min-width:0; }
+  .inf .when { font-size:12px; color:#9a5a55; white-space:nowrap; }
+  .form { display:grid; gap:10px; padding:12px; border:1.5px solid #9cc8d6; border-radius:10px; background:#f3fafc; }
+  .form label { font-weight:700; font-size:14px; }
+  .step { display:flex; align-items:center; gap:8px; }
+  .step button { width:48px; height:48px; padding:0; font-size:22px; }
+  .step input { width:72px; height:48px; text-align:center; font:700 22px system-ui, sans-serif; border:1px solid var(--line); border-radius:9px; }
+  .form input[type=text] { font:16px system-ui, sans-serif; padding:11px 12px; border:1px solid var(--line); border-radius:9px; width:100%; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  .err { color:var(--bad); font-size:14px; font-weight:600; }
+  table { border-collapse:collapse; width:100%; font-variant-numeric: tabular-nums; font-size:15px; }
+  th, td { padding:7px 8px; border-bottom:1px solid var(--line); text-align:center; }
+  th.l, td.l { text-align:left; }
+  thead th { font-size:12px; text-transform:uppercase; letter-spacing:.05em; color:var(--muted); }
+  .fin { display:grid; gap:10px; }
+  .fin button { font-size:18px; padding:16px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap" id="app">
+  <div>
+    <div class="muted" id="ev"></div>
+    <h1>Judges committee: line infractions</h1>
+  </div>
+  <div id="body"><div class="card muted">Loading…</div></div>
+  <div id="msg" class="muted" role="status"></div>
+</div>
+<script src="config.js"></script>
+<script>
+(function () {
+  var KEY = new URLSearchParams(location.search).get('key') || '';
+  var S = null, openClub = null, allowed = true, finArmed = false, finTimer, removeArmed = null, removeTimer;
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
+  function fmt(v) { return v == null ? '–' : (Math.round(v * 10) / 10).toString(); }
+  function call(fn, arg) {
+    return fetch(window.FB_API, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ fn: fn, arg: arg === undefined ? KEY : arg }), redirect: 'follow',
+    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .then(function (res) { if (!res || !res.ok) throw new Error((res && res.error) || 'Server error'); return res.data; });
+  }
+  function msg(t, cls) { var m = $('msg'); m.textContent = t || ''; m.className = cls || 'muted'; }
+
+  function render() {
+    var s = S; $('ev').textContent = s.event || '';
+    if (s.stage === 'scoring') {
+      $('body').innerHTML = '<div class="card"><b>Results aren’t ready yet.</b><p class="muted" style="margin:6px 0 0">They show here once the admin taps <b>Calculate results</b> after the show. ' +
+        s.scored + ' of ' + s.needed + ' scores are in. This page checks again every 20 seconds.</p></div>';
+      return;
+    }
+    var h = '';
+    if (s.stage === 'official') h += '<div class="stage off">✓ OFFICIAL <small>· finalized ' + esc(s.officialAt) + ' and sent to the President</small></div>';
+    else h += '<div class="stage prov">PROVISIONAL <small>· calculated ' + esc(s.calculatedAt) +
+      (s.officialLastAt ? ' · changed since the official results went out ' + esc(s.officialLastAt) + ': finalize again' : ' · add any line infractions, then finalize') + '</small></div>';
+
+    // Until the results are finalized the clubs stay in order of march, with no places shown.
+    var ranked = s.stage === 'official';
+    var list = ranked ? s.brigade : s.brigade.slice().sort(function (a, b) { return a.order - b.order; });
+    h += '<div><h2>' + (ranked ? 'Official Brigade standings' : 'Brigade totals · order of march') + '</h2><div class="clubs">';
+    list.forEach(function (c) {
+      var p = ranked ? parseInt(String(c.place).replace('T-', ''), 10) : 99;
+      var has = c.infractions.length > 0;
+      h += '<div class="club' + (has ? ' has' : '') + '" data-club="' + esc(c.clubId) + '">' +
+        '<div class="top"><div class="place' + (p <= 3 ? ' p' + p : '') + '">' + (ranked ? esc(c.place) : '#' + c.order) + '</div>' +
+        '<div class="chip" style="background:' + esc(c.color) + '"></div>' +
+        '<div class="name"><b>' + esc(c.name) + (ranked && c.tieBroken ? ' †' : '') + '</b><span>' + (ranked ? '#' + c.order + ' in order of march' : 'Brigade total') + '</span></div>' +
+        '<div class="tot"><b>' + fmt(c.total) + '</b>' + (c.deduction ? '<span>' + fmt(c.raw) + ' <span class="ded">−' + fmt(c.deduction) + '</span></span>' : '<span>no infractions</span>') + '</div></div>';
+      c.infractions.forEach(function (x) {
+        var armed = removeArmed === x.id;
+        h += '<div class="inf"><span class="pts">−' + x.points + ' pt' + (x.points === 1 ? '' : 's') + '</span><span class="why">' + esc(x.reason) + '</span>' +
+          '<span class="when">' + esc(x.when) + '</span><button class="link" data-remove="' + esc(x.id) + '">' + (armed ? 'Tap again to remove' : 'Remove') + '</button></div>';
+      });
+      if (openClub === c.clubId) {
+        h += '<div class="form" id="form"><div><label>Points off ' + esc(c.name) + '’s Brigade total</label>' +
+          '<div class="step"><button type="button" id="pm">−</button><input id="pts" inputmode="numeric" value="1" aria-label="Points"><button type="button" id="pp">+</button><span class="muted">whole points</span></div></div>' +
+          '<div><label for="why">Reason</label><input type="text" id="why" maxlength="300" placeholder="e.g. Crossed the line at 2:14"></div>' +
+          '<div class="row"><button class="primary" id="fsave">Save infraction</button><button id="fcancel">Cancel</button><span class="err" id="ferr"></span></div></div>';
+      } else {
+        h += '<div><button class="add" data-add="' + esc(c.clubId) + '">+ Add infraction</button></div>';
+      }
+      h += '</div>';
+    });
+    h += '</div><p class="muted" style="font-size:13px;margin:8px 0 0">Infractions come off the Brigade total only. ' +
+      (ranked ? 'Ties are broken by ' + esc(s.tieBreak.join(' → ')) + '. † placed by the tie-break.' : 'Places are shown once the results are finalized.') + '</p></div>';
+
+    if (ranked) h += '<div class="card"><h2>Official Captain standings (not affected by infractions)</h2><table><thead><tr><th>Place</th><th class="l">Club</th><th>Total</th></tr></thead><tbody>' +
+      s.captain.map(function (c) { return '<tr><td><b>' + esc(c.place) + '</b></td><td class="l">' + esc(c.name) + (c.tieBroken ? ' †' : '') + '</td><td>' + fmt(c.total) + '</td></tr>'; }).join('') +
+      '</tbody></table></div>';
+
+    h += '<div class="card fin"><h2 style="margin:0">Finalize</h2>' +
+      (s.presidentSet
+        ? '<p class="muted" style="margin:0">Locks in the infractions above, writes the Results tab as <b>OFFICIAL</b> and emails the results to the President of the Fancy Brigade Association.</p>' +
+          '<button class="primary' + (finArmed ? ' armed' : '') + '" id="bfin">' + (finArmed ? 'Tap again to send the official results' : (s.stage === 'official' ? 'Finalize again (send corrected results)' : 'Finalize results')) + '</button>'
+        : '<p class="err" style="margin:0">The President’s email isn’t set yet, so the results can’t be finalized. Ask the scoring admin.</p>') +
+      '</div>';
+    $('body').innerHTML = h;
+    wire();
+  }
+
+  function wire() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-add]'), function (b) {
+      b.onclick = function () { openClub = b.getAttribute('data-add'); render(); var w = $('why'); if (w) w.focus(); };
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('[data-remove]'), function (b) {
+      b.onclick = function () {
+        var id = b.getAttribute('data-remove');
+        if (removeArmed !== id) { removeArmed = id; clearTimeout(removeTimer); removeTimer = setTimeout(function () { removeArmed = null; render(); }, 5000); render(); return; }
+        removeArmed = null; clearTimeout(removeTimer); b.disabled = true; msg('Removing…');
+        call('committeeRemoveInfraction', { key: KEY, id: id }).then(function (s) { S = s; render(); msg('✓ Infraction removed. Total updated.', 'ok'); })
+          .catch(function () { b.disabled = false; msg('Could not remove it. Check the Wi-Fi and try again.', 'err'); });
+      };
+    });
+    if ($('form')) {
+      var pts = $('pts');
+      $('pm').onclick = function () { pts.value = Math.max(1, (parseInt(pts.value, 10) || 1) - 1); };
+      $('pp').onclick = function () { pts.value = Math.min(99, (parseInt(pts.value, 10) || 0) + 1); };
+      $('fcancel').onclick = function () { openClub = null; render(); };
+      $('why').onkeydown = function (e) { if (e.key === 'Enter') { e.preventDefault(); $('fsave').click(); } };
+      $('fsave').onclick = function () {
+        var n = Number(pts.value), why = $('why').value.trim();
+        if (!/^\d+$/.test(String(pts.value).trim()) || n < 1 || n > 99) { $('ferr').textContent = 'Points must be a whole number, 1 or more.'; return; }
+        if (!why) { $('ferr').textContent = 'Add a short reason.'; $('why').focus(); return; }
+        var b = $('fsave'); b.disabled = true; b.textContent = 'Saving…';
+        call('committeeAddInfraction', { key: KEY, clubId: openClub, points: n, reason: why }).then(function (s) {
+          var name = (S.brigade.filter(function (c) { return c.clubId === openClub; })[0] || {}).name || '';
+          openClub = null; S = s; render(); msg('✓ −' + n + ' for ' + name + ' saved. Total updated.', 'ok');
+        }).catch(function () { b.disabled = false; b.textContent = 'Save infraction'; $('ferr').textContent = 'Could not save. Check the Wi-Fi and try again.'; });
+      };
+    }
+    var f = $('bfin');
+    if (f) f.onclick = function () {
+      if (!finArmed) { finArmed = true; render(); finTimer = setTimeout(function () { finArmed = false; render(); }, 6000); return; }
+      finArmed = false; clearTimeout(finTimer);
+      f = $('bfin'); f.disabled = true; f.textContent = 'Sending the official results…';
+      msg('Writing the official results and emailing the President. This can take up to a minute…');
+      call('committeeFinalize', { key: KEY }).then(function (s) { S = s; render(); msg('✓ Official results sent to the President.', 'ok'); })
+        .catch(function (err) {
+          render();
+          msg(/no_president/.test(String(err && err.message)) ? 'The President’s email isn’t set yet. Ask the scoring admin.' : 'Could not finalize. Try again in a minute.', 'err');
+        });
+    };
+  }
+
+  function load() {
+    if (!allowed || openClub || finArmed || removeArmed) return;   // don't redraw while someone is typing or confirming
+    call('committeeStatus').then(function (s) { S = s; render(); }).catch(function (err) {
+      if (/Not allowed/.test(String(err && err.message))) {
+        allowed = false; $('app').innerHTML = '<h1>Not found</h1><p class="muted">This page does not exist.</p>'; return;
+      }
+      if (!S) $('body').innerHTML = '<div class="card">Could not load. Check the Wi-Fi.</div>';
+    });
+  }
+  load();
+  setInterval(load, 20000);
+})();
+</script>
+</body>
+</html>
