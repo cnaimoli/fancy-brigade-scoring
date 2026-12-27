@@ -25,7 +25,8 @@
   button { font:600 15px system-ui, sans-serif; padding:11px 16px; border-radius:9px; border:1px solid var(--line); background:var(--card); color:var(--ink); cursor:pointer; }
   button.danger { color:var(--bad); border-color:var(--bad); }
   button.armed { background:var(--bad); color:#fff; }
-  button:disabled { opacity:.5; }
+  button:disabled, button.off { opacity:.5; }
+  button.off { cursor:default; }
   a { color:#066e8a; font-weight:600; }
   label.f { font-weight:700; display:block; margin-bottom:6px; }
   input[type=email] { font:16px system-ui, sans-serif; padding:11px 12px; border:1px solid var(--line); border-radius:9px; flex:1 1 280px; min-width:0; }
@@ -91,7 +92,7 @@
     var fin = s.stage === 'official' ? '<span class="pill ok">Official results finalized ' + esc(s.officialAt) + '</span>'
       : s.stage === 'provisional' ? '<span class="pill warn">Provisional results calculated ' + esc(s.calculatedAt) + '</span>'
       : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
-    last = s;
+    last = s; if (typeof calcLabel === 'function') calcLabel();
     var finished = '<span class="pill ' + (s.finishedCount === s.judges.length ? 'ok' : '') + '">' + s.finishedCount + ' of ' + s.judges.length + ' judges finished</span>';
     var recs = '<span class="pill">🎤 ' + (s.recordings || 0) + ' recording' + (s.recordings === 1 ? '' : 's') + '</span>';
     document.getElementById('summary').innerHTML = fin + finished + recs + email;
@@ -154,23 +155,39 @@
       }, function () { bTest.disabled = false; bTest.textContent = 'Send test email'; auditMsg('The test email did not send. Try again in a minute.', 'bad'); });
     }).catch(function () {});
   };
-  var last = null, calc = document.getElementById('b-calc'), calcArmed = false, calcTimer;
-  function calcReset() { calcArmed = false; clearTimeout(calcTimer); calc.classList.remove('armed'); calc.textContent = 'Calculate results'; }
+  var last = null, calc = document.getElementById('b-calc'), calcArmed = false, calcTimer, taps = 0, tapTimer, calcBusy = false;
+  function calcLabel() {
+    var s = last || {};
+    if (calcBusy) return;
+    var waiting = !s.allFinished;
+    calc.classList.toggle('off', waiting);
+    calc.setAttribute('aria-disabled', waiting ? 'true' : 'false');
+    if (!calcArmed) calc.textContent = waiting ? 'Calculate results · ' + (s.total || 0) + ' of ' + (s.needed || 60) + ' scored' : 'Calculate results';
+  }
+  function calcReset() { calcArmed = false; clearTimeout(calcTimer); calc.classList.remove('armed'); calcLabel(); }
+  function runCalc(force) {
+    calcBusy = true; calcReset(); calc.disabled = true; calc.textContent = 'Calculating…';
+    msg('Tallying the scores and writing the Results tab. This can take up to a minute…');
+    call('adminCalculate', { key: KEY, force: force }).then(function (s) {
+      calcBusy = false; calc.disabled = false; render(s);
+      msg('✓ Provisional results calculated. ' + (s.calculatedEmailedTo ? 'Emailed to ' + s.calculatedEmailedTo + ' for the audit. ' : (s.emailEnabled ? 'The email to the auditor did not send. ' : 'Email is off, so nothing was emailed. ')) + 'The committee page is open for line infractions.');
+    }, function () { calcBusy = false; calc.disabled = false; calcLabel(); msg('Could not calculate the results. Try again in a minute.'); });
+  }
   calc.onclick = function () {
     var s = last || {};
-    var warn = !s.allFinished ? 'Only ' + (s.total || 0) + ' of ' + (s.needed || 60) + ' scored. Tap again to calculate anyway'
-      : s.stage === 'official' ? 'Already finalized. Tap again to recalculate' : '';
-    if (warn && !calcArmed) {
-      calcArmed = true; calc.classList.add('armed'); calc.textContent = warn;
+    if (calcBusy) return;
+    if (!s.allFinished) {
+      // Greyed out until all 60 scores are in. For testing: 5 quick taps calculate anyway.
+      taps++; clearTimeout(tapTimer); tapTimer = setTimeout(function () { taps = 0; }, 2500);
+      if (taps >= 5) { taps = 0; runCalc(true); }
+      return;
+    }
+    if (s.stage === 'official' && !calcArmed) {
+      calcArmed = true; calc.classList.add('armed'); calc.textContent = 'Already finalized. Tap again to recalculate';
       calcTimer = setTimeout(calcReset, 6000);
       return;
     }
-    var force = calcArmed; calcReset(); calc.disabled = true; calc.textContent = 'Calculating…';
-    msg('Tallying the scores and writing the Results tab. This can take up to a minute…');
-    call('adminCalculate', { key: KEY, force: force }).then(function (s) {
-      calc.disabled = false; calc.textContent = 'Calculate results'; render(s);
-      msg('✓ Provisional results calculated. ' + (s.calculatedEmailedTo ? 'Emailed to ' + s.calculatedEmailedTo + ' for the audit. ' : (s.emailEnabled ? 'The email to the auditor did not send. ' : 'Email is off, so nothing was emailed. ')) + 'The committee page is open for line infractions.');
-    }, function () { calc.disabled = false; calc.textContent = 'Calculate results'; msg('Could not calculate the results. Try again in a minute.'); });
+    runCalc(false);
   };
   var exp = document.getElementById('b-export');
   exp.onclick = function () {
