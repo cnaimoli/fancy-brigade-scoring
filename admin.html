@@ -32,6 +32,12 @@
   input[type=email] { font:16px system-ui, sans-serif; padding:11px 12px; border:1px solid var(--line); border-radius:9px; flex:1 1 280px; min-width:0; }
   input[type=email]:focus { outline:2px solid #066e8a; outline-offset:1px; }
   button.primary { background:#1b2228; color:#fff; border-color:#1b2228; }
+  .flips { border:2px solid #e9c46a; background:#fffaf0; display:grid; gap:12px; }
+  .flips h3 { margin:0; font-size:17px; }
+  .flip { display:grid; gap:8px; padding:10px 12px; background:#fff; border:1px solid var(--line); border-radius:10px; }
+  .flip .opts { display:flex; gap:8px; flex-wrap:wrap; }
+  .flip .opts button.picked { background:#1f8a4c; color:#fff; border-color:#1f8a4c; }
+  .flip .done { color:var(--ok); font-weight:600; }
 </style>
 </head>
 <body>
@@ -42,6 +48,7 @@
     <p class="muted" style="margin:4px 0 0">Shows who has scored which club (✓), whose recording is saved (🎤) and who has finished. Scores themselves stay in the Sheet. After the show, tap <b>Calculate results</b>: the provisional results go to the auditor and the judges committee can enter line infractions and finalize.</p>
   </div>
   <div class="card row" id="summary">Loading…</div>
+  <div class="card flips" id="flips" hidden></div>
   <div class="card scroll" id="grid"></div>
   <div class="card" style="display:grid;gap:8px">
     <label class="f" for="audit">Scoring auditor email</label>
@@ -110,6 +117,7 @@
     var foot = '<tr><th class="l"></th><th class="l">Done</th>' + s.judges.map(function (j) { return '<th>' + j.count + '/10</th>'; }).join('') + '</tr>' +
       '<tr><th class="l"></th><th class="l">Status</th>' + s.judges.map(function (j) { return '<th class="' + (j.phase === 'done' ? 'ok' : '') + '" style="white-space:normal">' + label[j.phase] + '</th>'; }).join('') + '</tr>';
     document.getElementById('grid').innerHTML = '<table><thead>' + head + '</thead><tbody>' + rows + '</tbody><tfoot>' + foot + '</tfoot></table>';
+    renderFlips(s.coinFlips || { needed: [], recorded: [] });
   }
   function msg(t) { document.getElementById('msg').textContent = t; }
   var allowed = true;
@@ -155,6 +163,55 @@
       }, function () { bTest.disabled = false; bTest.textContent = 'Send test email'; auditMsg('The test email did not send. Try again in a minute.', 'bad'); });
     }).catch(function () {});
   };
+  // Coin flips (PMBA 9.03): done in person; tap the clubs in the order they finish, winner first.
+  var flipPick = {}, flipBusy = false;
+  function kindName(k) { return k === 'captain' ? 'Captain award' : 'Brigade'; }
+  function renderFlips(cf) {
+    var box = document.getElementById('flips');
+    if (flipBusy) return;
+    if (!cf.needed.length && !cf.recorded.length) { box.hidden = true; box.innerHTML = ''; return; }
+    box.hidden = false;
+    var h = cf.needed.length ? '<h3>⚠ Coin flip needed</h3><div class="muted">These clubs are still tied after the tie-breakers (PMBA 9.03). Do the coin flip in person, then tap the clubs in the order they finish, winner first. Finalize waits until this is done.</div>' : '<h3>Coin flips</h3>';
+    cf.needed.forEach(function (g) {
+      var picked = flipPick[g.key] || [];
+      h += '<div class="flip" data-key="' + esc(g.key) + '"><b>' + kindName(g.kind) + ': ' + g.clubs.map(function (c) { return esc(c.name); }).join(' vs ') + '</b><div class="opts">' +
+        g.clubs.map(function (c) { var i = picked.indexOf(c.id); return '<button data-pick="' + esc(c.id) + '" class="' + (i >= 0 ? 'picked' : '') + '">' + (i >= 0 ? (i + 1) + '. ' : '') + esc(c.name) + '</button>'; }).join('') +
+        '</div><div class="row"><button class="primary" data-save' + (picked.length >= g.clubs.length - 1 ? '' : ' disabled') + '>Save coin flip</button><button data-clear>Clear</button>' +
+        '<span class="muted">' + (picked.length ? 'Order so far: ' + picked.map(function (id) { return esc((g.clubs.filter(function (c) { return c.id === id; })[0] || {}).name); }).join(', ') : 'Tap the winner first') + '</span></div></div>';
+    });
+    cf.recorded.forEach(function (g) {
+      h += '<div class="flip"><span class="done">✓ ' + kindName(g.kind) + ' coin flip: ' + g.order.map(function (c, i) { return (i + 1) + '. ' + esc(c.name); }).join(', ') + '</span>' +
+        '<div class="row"><button data-undo="' + esc(g.key) + '">Undo</button></div></div>';
+    });
+    box.innerHTML = h;
+    Array.prototype.forEach.call(box.querySelectorAll('.flip[data-key]'), function (el) {
+      var key = el.getAttribute('data-key'), g = cf.needed.filter(function (x) { return x.key === key; })[0];
+      Array.prototype.forEach.call(el.querySelectorAll('[data-pick]'), function (b) {
+        b.onclick = function () {
+          var id = b.getAttribute('data-pick'), p = flipPick[key] = flipPick[key] || [];
+          if (p.indexOf(id) < 0) p.push(id);
+          renderFlips(cf);
+        };
+      });
+      el.querySelector('[data-clear]').onclick = function () { delete flipPick[key]; renderFlips(cf); };
+      el.querySelector('[data-save]').onclick = function () {
+        var p = (flipPick[key] || []).slice();
+        g.clubs.forEach(function (c) { if (p.indexOf(c.id) < 0) p.push(c.id); });   // the last club fills itself in
+        flipBusy = true; msg('Saving the coin flip…');
+        call('adminRecordCoinFlip', { key: KEY, flipKey: key, order: p }).then(function (s) {
+          flipBusy = false; delete flipPick[key]; render(s); msg('✓ Coin flip saved.');
+        }, function () { flipBusy = false; msg('Could not save the coin flip. Try again.'); });
+      };
+    });
+    Array.prototype.forEach.call(box.querySelectorAll('[data-undo]'), function (b) {
+      b.onclick = function () {
+        flipBusy = true; msg('Undoing…');
+        call('adminClearCoinFlip', { key: KEY, flipKey: b.getAttribute('data-undo') }).then(function (s) {
+          flipBusy = false; render(s); msg('Coin flip undone. Record it again.');
+        }, function () { flipBusy = false; msg('Could not undo. Try again.'); });
+      };
+    });
+  }
   var last = null, calc = document.getElementById('b-calc'), calcArmed = false, calcTimer, taps = 0, tapTimer, calcBusy = false;
   function calcLabel() {
     var s = last || {};

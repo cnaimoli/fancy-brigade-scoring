@@ -170,7 +170,10 @@
       call('committeeFinalize', { key: KEY }).then(function (s) { S = s; render(); msg('✓ Official results sent to the President.', 'ok'); })
         .catch(function (err) {
           render();
-          msg(/no_president/.test(String(err && err.message)) ? 'The President’s email isn’t set yet. Ask the scoring admin.' : 'Could not finalize. Try again in a minute.', 'err');
+          var em = String(err && err.message);
+          msg(/no_president/.test(em) ? 'The President’s email isn’t set yet. Ask the scoring admin.'
+            : /waiting_admin/.test(em) ? 'Can’t finalize yet: the scoring admin has a step to finish first. Try again once they’re done.'
+            : 'Could not finalize. Try again in a minute.', 'err');
         });
     };
   }
