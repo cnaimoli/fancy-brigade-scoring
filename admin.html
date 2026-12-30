@@ -95,7 +95,7 @@
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;' }[c]; }); }
   function render(s) {
     document.getElementById('ev').textContent = s.event || '';
-    var email = s.emailEnabled ? '<span class="pill ok">Email ON → ' + esc(s.chairEmail) + '</span>' : '<span class="pill warn">Email OFF</span>';
+    var email = s.emailEnabled ? '<span id="emailpill" class="pill ok" style="user-select:none;-webkit-user-select:none">Email ON → ' + esc(s.chairEmail) + '</span>' : '<span id="emailpill" class="pill warn" style="user-select:none;-webkit-user-select:none">Email OFF</span>';
     var fin = s.stage === 'official' ? '<span class="pill ok">Official results finalized ' + esc(s.officialAt) + '</span>'
       : s.stage === 'provisional' ? '<span class="pill warn">Provisional results calculated ' + esc(s.calculatedAt) + '</span>'
       : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
@@ -212,6 +212,20 @@
       };
     });
   }
+  // Email on/off: tap the Email pill 5 times quickly (within 2.5 s).
+  var eTaps = 0, eTimer, eBusy = false;
+  document.getElementById('summary').addEventListener('click', function (e) {
+    if (!e.target.closest('#emailpill') || eBusy || !last) return;
+    eTaps++; clearTimeout(eTimer); eTimer = setTimeout(function () { eTaps = 0; }, 2500);
+    if (eTaps < 5) return;
+    eTaps = 0; eBusy = true;
+    var on = !last.emailEnabled;
+    call('adminSetEmail', { key: KEY, on: on }).then(function (s) {
+      render(s);
+      msg(on ? '\u2713 Email is ON. Judge submissions and provisional results will be emailed to ' + s.chairEmail + '.' : '\u2713 Email is OFF. Nothing will be emailed until it is turned back on.');
+    }).catch(function (err) { msg('Could not change email: ' + err.message, 'bad'); })
+      .then(function () { eBusy = false; });
+  });
   var last = null, calc = document.getElementById('b-calc'), calcArmed = false, calcTimer, taps = 0, tapTimer, calcBusy = false;
   function calcLabel() {
     var s = last || {};
