@@ -18,6 +18,7 @@
     --body: "Public Sans", -apple-system, system-ui, "Segoe UI", sans-serif;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { overscroll-behavior-y: none; }   /* no pull-to-refresh: a swipe down must never reload a judge's page */
   html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--ink); font: 18px/1.45 var(--body); }
   [hidden] { display: none !important; }
   .screen { min-height: 100vh; display: flex; flex-direction: column; }
@@ -305,6 +306,14 @@
   var current = null;       // club being scored
   var pending = null;       // { brigade, captain, submissionId } awaiting confirm
   var STORE = 'fb2027.confirmed.' + J.id;
+  /* The club being scored and the scores picked so far, kept on the tablet so a reload or crash comes back to them. */
+  var DRAFT = 'fb2027.draft.' + J.id;
+  function draftGet() { try { return JSON.parse(localStorage.getItem(DRAFT) || 'null'); } catch (e) { return null; } }
+  function draftSave() {
+    if (!current) return;
+    try { localStorage.setItem(DRAFT, JSON.stringify({ clubId: current.id, brigade: $('sel-brigade').value, captain: $('sel-captain').value })); } catch (e) {}
+  }
+  function draftClear() { try { localStorage.removeItem(DRAFT); } catch (e) {} }
 
   function fmt(v) { return v == null ? '—' : (Math.round(v * 2) / 2).toString(); }
   function clubById(id) { return CLUBS.filter(function (c) { return c.id === id; })[0]; }
@@ -330,6 +339,7 @@
     sel.addEventListener('change', updateSubmit);
   });
   function updateSubmit() {
+    draftSave();
     ['sel-brigade', 'sel-captain'].forEach(function (id) { $(id).classList.toggle('filled', $(id).value !== ''); });
     $('b-submit').disabled = !($('sel-brigade').value !== '' && $('sel-captain').value !== '');
   }
@@ -422,7 +432,14 @@
       r.stream = stream;
       r.mime = recMime();
       r.mr = new MediaRecorder(stream, r.mime ? { mimeType: r.mime, audioBitsPerSecond: 32000 } : {});
-      r.mr.ondataavailable = function (e) { if (e.data && e.data.size) r.chunks.push(e.data); };
+      r.mr.ondataavailable = function (e) {
+        if (!e.data || !e.data.size) return;
+        r.chunks.push(e.data);
+        // Keep each piece on the tablet too, so a crash or reload doesn't lose what was already recorded.
+        var part = { recId: r.id, seq: r.chunks.length, blob: e.data };
+        idbDo('readwrite', function (st) { return st.add(part); }, 'parts');
+        idbDo('readwrite', function (st) { return st.put({ id: r.id, judgeId: J.id, clubId: r.club.id, mime: r.mime || e.data.type, startedAt: r.startedAt, savedAt: Date.now() }); }, 'live');
+      };
       r.mr.start(5000);
       r.startedAt = Date.now();
       stream.getAudioTracks().forEach(function (t) { t.onended = function () { if (rec === r) recShow('problem', 'Microphone disconnected. Check the headset.'); }; });
@@ -483,25 +500,58 @@
   function idbOpen() {
     return new Promise(function (resolve) {
       try {
-        var req = indexedDB.open('fb-recordings', 1);
-        req.onupgradeneeded = function () { req.result.createObjectStore('pending', { keyPath: 'id' }); };
+        var req = indexedDB.open('fb-recordings', 2);
+        req.onupgradeneeded = function () {
+          var db = req.result, have = db.objectStoreNames;
+          if (!have.contains('pending')) db.createObjectStore('pending', { keyPath: 'id' });   // finished, waiting to upload
+          if (!have.contains('live')) db.createObjectStore('live', { keyPath: 'id' });         // recording in progress (who, which club, when)
+          if (!have.contains('parts')) db.createObjectStore('parts', { autoIncrement: true }); // its audio, saved every 5 seconds
+        };
         req.onsuccess = function () { idb = req.result; resolve(); };
         req.onerror = function () { resolve(); };
+        req.onblocked = function () { resolve(); };
       } catch (e) { resolve(); }
     });
   }
-  function idbDo(mode, fn) {
+  function idbDo(mode, fn, store) {
     return new Promise(function (resolve) {
       if (!idb) { resolve(); return; }
-      try { var tx = idb.transaction('pending', mode); var out = fn(tx.objectStore('pending')); tx.oncomplete = function () { resolve(out && out.result); }; tx.onerror = function () { resolve(); }; }
+      try { var tx = idb.transaction(store || 'pending', mode); var out = fn(tx.objectStore(store || 'pending')); tx.oncomplete = function () { resolve(out && out.result); }; tx.onerror = function () { resolve(); }; }
       catch (e) { resolve(); }
     });
   }
   function recEnqueue(item) {
     if (!item) return;
     recQueue.push(item);
-    idbDo('readwrite', function (st) { return st.put(item); });
+    idbDo('readwrite', function (st) { return st.put(item); }).then(function () { liveDrop(item.id); });
     recUpload();
+  }
+  /* Forget the saved pieces of a recording (it is finished and queued, or it was recovered). */
+  function liveDrop(recId) {
+    idbDo('readwrite', function (st) { return st.delete(recId); }, 'live');
+    idbDo('readwrite', function (st) {
+      var req = st.openCursor();
+      req.onsuccess = function () { var c = req.result; if (!c) return; if (c.value && c.value.recId === recId) c.delete(); c.continue(); };
+      return req;
+    }, 'parts');
+  }
+  /* After a reload or crash: turn any recording that was cut off into a normal upload (same id, so it is never saved twice). */
+  function recRecover() {
+    return Promise.all([
+      idbDo('readonly', function (st) { return st.getAll(); }, 'live'),
+      idbDo('readonly', function (st) { return st.getAll(); }, 'parts'),
+    ]).then(function (got) {
+      var lives = got[0] || [], parts = got[1] || [];
+      lives.forEach(function (lv) {
+        if (lv.judgeId !== J.id || (rec && rec.id === lv.id)) return;
+        var mine = parts.filter(function (p) { return p.recId === lv.id; }).sort(function (a, b) { return a.seq - b.seq; });
+        if (!mine.length) { liveDrop(lv.id); return; }
+        if (recQueue.some(function (q) { return q.id === lv.id; })) { liveDrop(lv.id); return; }
+        recEnqueue({ id: lv.id, judgeId: lv.judgeId, clubId: lv.clubId, mime: lv.mime || mine[0].blob.type || 'audio/webm',
+                     seconds: Math.max(1, Math.round(((lv.savedAt || Date.now()) - lv.startedAt) / 1000)),
+                     blob: new Blob(mine.map(function (p) { return p.blob; }), { type: lv.mime || mine[0].blob.type }) });
+      });
+    });
   }
   function recStatus() {
     var n = recQueue.length;
@@ -571,16 +621,18 @@
     return idbDo('readonly', function (st) { return st.getAll(); });
   }).then(function (items) {
     (items || []).forEach(function (it) { if (it.judgeId === J.id && !recQueue.some(function (q) { return q.id === it.id; })) recQueue.push(it); });
-    recUpload();
-  });
+    return recRecover();
+  }).then(recUpload);
   setInterval(recUpload, 30000);
   $('b-rec').addEventListener('click', function () { if (current) recStart(current); });
 
-  function openSheet(club) {
+  function openSheet(club, draft) {
     current = club;
     pending = null;
-    $('sel-brigade').value = '';
-    $('sel-captain').value = '';
+    $('sel-brigade').value = draft && draft.brigade != null ? draft.brigade : '';
+    $('sel-captain').value = draft && draft.captain != null ? draft.captain : '';
+    if ($('sel-brigade').selectedIndex < 0) $('sel-brigade').value = '';
+    if ($('sel-captain').selectedIndex < 0) $('sel-captain').value = '';
     updateSubmit();
     applyClub(club);
     recShow('idle');
@@ -593,8 +645,11 @@
   function route(state) {
     resetTheme();
     if (!state) { show('s-start'); return; }
-    if (state.phase === 'done') { show('s-done'); return; }
+    if (state.phase === 'done') { draftClear(); show('s-done'); return; }
     var next = clubById(state.nextClubId);
+    var d = draftGet();
+    if (d && d.clubId !== state.nextClubId) { draftClear(); d = null; }   // that club was already saved
+    if (d && next && state.phase === 'scoring') { openSheet(next, d); return; }   // back to the club this judge was scoring
     applyClub(next);
     $('start-progress').textContent = state.done + ' of ' + state.total + ' scored';
     $('start-err').textContent = '';
@@ -653,13 +708,13 @@
     }).then(function (res) {
       b.disabled = false; back.disabled = false; b.textContent = 'Confirm';
       if (res && res.ok) {
-        pending = null;
+        pending = null; draftClear();
         recStop().then(recEnqueue);
         route(res.state);
         return;
       }
       if (res && res.state && res.code === 'out_of_order') {
-        pending = null; recStop().then(recEnqueue); route(res.state);
+        pending = null; draftClear(); recStop().then(recEnqueue); route(res.state);
         $('start-err').textContent = "That club was already handled. Here's your next club.";
         return;
       }

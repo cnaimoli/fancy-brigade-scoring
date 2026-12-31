@@ -64,12 +64,19 @@
   <div>
     <div class="muted" id="ev"></div>
     <h1>Judges committee: line infractions</h1>
+    <a id="to-admin" href="#" hidden>← Back to the admin page</a>
   </div>
   <div id="body"><div class="card muted">Loading…</div></div>
   <div id="msg" class="muted" role="status"></div>
 </div>
 <script src="config.js"></script>
 <script>
+(function () {   // the admin opened this page from the admin page: give him a way back
+  var from = false; try { from = sessionStorage.getItem('fb-from-admin') === '1'; } catch (e) {}
+  if (!from) return;
+  var k = new URLSearchParams(location.search).get('key') || '', a = document.getElementById('to-admin');
+  a.href = 'admin.html?key=' + encodeURIComponent(k); a.hidden = false;
+})();
 (function () {
   var KEY = new URLSearchParams(location.search).get('key') || '';
   var S = null, openClub = null, allowed = true, finArmed = false, finTimer, removeArmed = null, removeTimer;

@@ -77,6 +77,7 @@
       <span class="muted">Moves every submission to the Archive tab so judges can start over at club #1.</span>
     </div>
     <div id="msg" class="muted"></div>
+    <div id="to-committee" hidden><button id="a-committee">Go to the committee page (line infractions) →</button></div>
   </div>
 </div>
 <script src="config.js"></script>
@@ -100,6 +101,7 @@
       : s.stage === 'provisional' ? '<span class="pill warn">Provisional results calculated ' + esc(s.calculatedAt) + '</span>'
       : '<span class="pill">' + s.total + ' of ' + s.needed + ' clubs scored</span>';
     last = s; if (typeof calcLabel === 'function') calcLabel();
+    document.getElementById('to-committee').hidden = s.stage === 'scoring';
     var finished = '<span class="pill ' + (s.finishedCount === s.judges.length ? 'ok' : '') + '">' + s.finishedCount + ' of ' + s.judges.length + ' judges finished</span>';
     var recs = '<span class="pill">🎤 ' + (s.recordings || 0) + ' recording' + (s.recordings === 1 ? '' : 's') + '</span>';
     document.getElementById('summary').innerHTML = fin + finished + recs + email;
@@ -241,9 +243,20 @@
     msg('Tallying the scores and writing the Results tab. This can take up to a minute…');
     call('adminCalculate', { key: KEY, force: force }).then(function (s) {
       calcBusy = false; calc.disabled = false; render(s);
-      msg('✓ Provisional results calculated. ' + (s.calculatedEmailedTo ? 'Emailed to ' + s.calculatedEmailedTo + ' for the audit. ' : (s.emailEnabled ? 'The email to the auditor did not send. ' : 'Email is off, so nothing was emailed. ')) + 'The committee page is open for line infractions.');
+      var mailed = s.calculatedEmailedTo ? 'Emailed to ' + s.calculatedEmailedTo + ' for the audit. ' : (s.emailEnabled ? 'The email to the auditor did not send. ' : 'Email is off, so nothing was emailed. ');
+      var flips = s.coinFlips && s.coinFlips.needed && s.coinFlips.needed.length;
+      if (flips) {
+        msg('✓ Provisional results calculated. ' + mailed + 'There is a tie that needs the coin flip: do it in person, record it in the Coin flip card above, then go to the committee page.');
+      } else {
+        msg('✓ Provisional results calculated. ' + mailed + 'Opening the committee page for line infractions…');
+        setTimeout(goCommittee, 2500);
+      }
     }, function () { calcBusy = false; calc.disabled = false; calcLabel(); msg('Could not calculate the results. Try again in a minute.'); });
   }
+  // The admin also runs the committee page this year: after Calculate it opens with the admin key (the committee page accepts it).
+  function committeeHref() { return 'committee.html?key=' + encodeURIComponent(KEY); }
+  function goCommittee() { try { sessionStorage.setItem('fb-from-admin', '1'); } catch (e) {} location.href = committeeHref(); }
+  document.getElementById('a-committee').addEventListener('click', function (e) { e.preventDefault(); goCommittee(); });
   calc.onclick = function () {
     var s = last || {};
     if (calcBusy) return;
